@@ -2,3 +2,6 @@ allowBuilds:
   esbuild: false
   sharp: false
   unrs-resolver: false
+
+# Refuse releases younger than 14 days (minutes).
+minimumReleaseAge: 20160
