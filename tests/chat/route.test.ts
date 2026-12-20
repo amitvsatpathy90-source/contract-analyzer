@@ -41,7 +41,9 @@ describe("/api/chat", () => {
           {
             documentId,
             quote: "The liability cap is AED 100,000.",
-            verified: true,
+            quoteLocated: true,
+            passage: 1,
+            occurrence: 0,
             matches: [
               {
                 startOffset: 0,
@@ -49,6 +51,12 @@ describe("/api/chat", () => {
                 text: "The liability cap is AED 100,000.",
               },
             ],
+            context: {
+              startOffset: 0,
+              endOffset: 33,
+              text: "The liability cap is AED 100,000.",
+            },
+            warnings: [],
           },
         ],
       };
@@ -91,6 +99,8 @@ describe("/api/chat", () => {
         role: "USER",
         content: "What is the liability cap?",
         citations: [],
+        status: null,
+        diagnostics: null,
         createdAt: new Date("2026-09-25T12:00:00.000Z"),
       },
     ]);
@@ -107,6 +117,8 @@ describe("/api/chat", () => {
           role: "USER",
           content: "What is the liability cap?",
           citations: [],
+          status: null,
+          diagnostics: null,
           createdAt: "2026-09-25T12:00:00.000Z",
         },
       ],

@@ -1,13 +1,6 @@
 import OpenAI from "openai";
-import { zodResponseFormat } from "openai/helpers/zod";
-import { z } from "zod";
 
 import type { RetrievedChunk } from "@/server/documents/retrieval";
-
-const modelAnswerSchema = z.object({
-  answer: z.string(),
-  quotes: z.array(z.string()),
-});
 
 export interface ModelAnswerInput {
   question: string;
@@ -15,7 +8,16 @@ export interface ModelAnswerInput {
   signal?: AbortSignal;
 }
 
-export type ModelAnswer = z.infer<typeof modelAnswerSchema>;
+/**
+ * Raised when the model stream ends without a normal stop, for example
+ * because the output hit the token limit or was filtered.
+ */
+export class ModelStreamIncompleteError extends Error {
+  constructor(readonly finishReason: string) {
+    super(`The model stream ended without a normal stop: ${finishReason}.`);
+    this.name = "ModelStreamIncompleteError";
+  }
+}
 
 let client: OpenAI | undefined;
 
@@ -49,16 +51,18 @@ function getModel(): string {
   return model;
 }
 
+/**
+ * Streams newline-delimited JSON claims, each citing a numbered passage.
+ *
+ * @throws ModelStreamIncompleteError if the stream does not end with a normal stop.
+ */
 export async function* streamModelAnswer({
   question,
   chunks,
   signal,
 }: ModelAnswerInput): AsyncGenerator<string> {
   const context = chunks
-    .map(
-      (chunk, index) =>
-        `[Passage ${index + 1}]\n${chunk.text}`,
-    )
+    .map((chunk, index) => `[Passage ${index + 1}]\n${chunk.text}`)
     .join("\n\n");
 
   const stream = await getClient().chat.completions.create(
@@ -68,19 +72,21 @@ export async function* streamModelAnswer({
         {
           role: "system",
           content:
-            "Answer the user's question using only the supplied contract passages. " +
+            "Answer the user's question using only the supplied document passages. " +
             "Stream newline-delimited JSON objects only. Each object must contain " +
-            "an answer field with one supported answer sentence or clause and a " +
-            "quote field containing the exact verbatim source text that supports it. " +
+            "three fields: passage (the integer number of the supplied passage), " +
+            "answer (one supported answer sentence or clause), and quote (exact " +
+            "verbatim text from that passage that supports the answer). The quote " +
+            "must be a complete sentence or clause copied exactly, including any " +
+            "negation, condition or exception that qualifies the statement. " +
             "Do not emit markdown, code fences, commentary, page numbers, offsets, " +
-            "or invented source locations. The quote may contain escaped newlines " +
-            "inside the JSON string. Emit each complete answer/quote pair as one JSON " +
-            "object on its own line. If the passages do not support an answer, emit " +
-            "one object with the support message as answer and an empty quote.",
+            "or invented source locations. Emit each object on its own line. " +
+            "If the passages do not support an answer, emit one object with the " +
+            "support message as answer, an empty quote and passage 0.",
         },
         {
           role: "user",
-          content: `Question:\n${question}\n\nContract passages:\n${context}`,
+          content: `Question:\n${question}\n\nDocument passages:\n${context}`,
         },
       ],
       stream: true,
@@ -88,58 +94,23 @@ export async function* streamModelAnswer({
     { signal },
   );
 
+  let finishReason: string | null | undefined;
+
   for await (const chunk of stream) {
-    const delta = chunk.choices[0]?.delta?.content;
+    const choice = chunk.choices[0];
+
+    if (choice?.finish_reason) {
+      finishReason = choice.finish_reason;
+    }
+
+    const delta = choice?.delta?.content;
 
     if (delta) {
       yield delta;
     }
   }
-}
 
-export async function generateModelAnswer({
-  question,
-  chunks,
-  signal,
-}: ModelAnswerInput): Promise<ModelAnswer> {
-  const context = chunks
-    .map(
-      (chunk, index) =>
-        `[Passage ${index + 1}]\n${chunk.text}`,
-    )
-    .join("\n\n");
-
-  const response = await getClient().chat.completions.parse(
-    {
-      model: getModel(),
-      messages: [
-        {
-          role: "system",
-          content:
-            "Answer the user's question using only the supplied contract passages. " +
-            "Every factual statement in the answer must be supported by an exact " +
-            "quote from those passages. Return the quote text verbatim as it appears " +
-            "in the passage. Do not paraphrase quotes. Do not invent quotes, page " +
-            "numbers, offsets, or other source locations. If the passages do not " +
-            "support the answer, say that you could not find support in the supplied " +
-            "document passages and return no quotes.",
-        },
-        {
-          role: "user",
-          content: `Question:\n${question}\n\nContract passages:\n${context}`,
-        },
-      ],
-      response_format: zodResponseFormat(modelAnswerSchema, "contract_answer"),
-    },
-    { signal },
-  );
-
-  const parsed = response.choices[0]?.message.parsed;
-
-  if (!parsed) {
-    throw new Error("The AI response did not contain a structured answer.");
+  if (finishReason !== "stop") {
+    throw new ModelStreamIncompleteError(finishReason ?? "none");
   }
-
-  return parsed;
 }
-
