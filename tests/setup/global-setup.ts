@@ -17,7 +17,7 @@ export default async function setup(): Promise<void> {
   const adminUrl = new URL(testUrl);
   adminUrl.pathname = "/postgres";
 
-  const admin = postgres(adminUrl.toString(), { max: 1 });
+  const admin = postgres(adminUrl.toString(), { max: 1, onnotice: () => {} });
 
   try {
     const existing = await admin`
@@ -31,7 +31,7 @@ export default async function setup(): Promise<void> {
     await admin.end();
   }
 
-  const client = postgres(testUrl.toString(), { max: 1 });
+  const client = postgres(testUrl.toString(), { max: 1, onnotice: () => {} });
 
   try {
     await migrate(drizzle(client), {

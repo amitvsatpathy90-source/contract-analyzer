@@ -3,13 +3,19 @@ import { arrayContains, asc } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
 import { messages } from "@/server/db/schema";
-import type { ChatCitation } from "./service";
+import type {
+  AnswerDiagnostics,
+  AnswerState,
+  ChatCitation,
+} from "./service";
 
 export interface ChatHistoryMessage {
   id: string;
   role: "USER" | "ASSISTANT";
   content: string;
   citations: ChatCitation[];
+  status: AnswerState | null;
+  diagnostics: AnswerDiagnostics | null;
   createdAt: Date;
 }
 
@@ -25,17 +31,24 @@ export async function saveUserMessage(
   });
 }
 
-export async function saveAssistantMessage(
-  documentId: string,
-  content: string,
-  citations: ChatCitation[],
-): Promise<void> {
+/**
+ * Persists an assistant answer with its final state and claim diagnostics.
+ */
+export async function saveAssistantMessage(input: {
+  documentId: string;
+  content: string;
+  citations: ChatCitation[];
+  status: AnswerState;
+  diagnostics: AnswerDiagnostics;
+}): Promise<void> {
   await db.insert(messages).values({
     id: randomUUID(),
-    documentIds: [documentId],
+    documentIds: [input.documentId],
     role: "ASSISTANT",
-    content,
-    citations,
+    content: input.content,
+    citations: input.citations,
+    status: input.status,
+    diagnostics: input.diagnostics,
   });
 }
 
@@ -48,6 +61,8 @@ export async function getChatHistory(
       role: messages.role,
       content: messages.content,
       citations: messages.citations,
+      status: messages.status,
+      diagnostics: messages.diagnostics,
       createdAt: messages.createdAt,
     })
     .from(messages)
@@ -61,7 +76,8 @@ export async function getChatHistory(
     citations: Array.isArray(row.citations)
       ? (row.citations as ChatCitation[])
       : [],
+    status: row.status,
+    diagnostics: (row.diagnostics as AnswerDiagnostics | null) ?? null,
     createdAt: row.createdAt,
   }));
 }
-

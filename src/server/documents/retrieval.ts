@@ -33,8 +33,41 @@ function normalizeText(text: string): string {
   return text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+// Common English and Hindi function words; they must not count as matches.
+const STOPWORDS = new Set([
+  "a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "as",
+  "is", "are", "was", "were", "be", "it", "its", "this", "that", "and", "or",
+  "what", "which", "who", "does", "do", "did",
+  "है", "हैं", "था", "थे", "का", "की", "के", "में", "से", "को", "ने", "पर",
+  "और", "यह", "वह", "क्या", "कि",
+]);
+
+const TOKEN_PATTERN = /[\p{L}\p{M}\p{N}]+/gu;
+
+/**
+ * Splits text into Unicode letter/number tokens (Latin and Devanagari)
+ * and drops stopwords.
+ */
 function tokenize(text: string): string[] {
-  return normalizeText(text).match(/[a-z0-9]+/g) ?? [];
+  return (normalizeText(text).match(TOKEN_PATTERN) ?? []).filter(
+    (token) => !STOPWORDS.has(token),
+  );
+}
+
+export type TextScript = "devanagari" | "latin" | "other";
+
+/**
+ * Reports whether Devanagari or Latin letters dominate the text.
+ */
+export function dominantScript(text: string): TextScript {
+  const devanagari = (text.match(/\p{Script=Devanagari}/gu) ?? []).length;
+  const latin = (text.match(/\p{Script=Latin}/gu) ?? []).length;
+
+  if (devanagari === 0 && latin === 0) {
+    return "other";
+  }
+
+  return devanagari > latin ? "devanagari" : "latin";
 }
 
 function scoreChunk(query: string, queryTokens: string[], text: string): number {

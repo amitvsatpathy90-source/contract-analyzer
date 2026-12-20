@@ -34,6 +34,19 @@ export const messageRoleEnum = pgEnum("message_role", [
 ]);
 
 /**
+ * Final state of an assistant answer. Persisted so every answer, including
+ * failed or partial ones, is explicit in history.
+ */
+export const answerStatusEnum = pgEnum("answer_status", [
+  "ANSWERED",
+  "PARTIAL",
+  "NO_EVIDENCE",
+  "NO_PASSAGES",
+  "MODEL_ERROR",
+  "ABORTED",
+]);
+
+/**
  * Uploaded contracts.
  *
  * extractedText and sourceMap remain nullable because a document can
@@ -149,6 +162,16 @@ export const messages = pgTable(
      * Nullable because user messages have no citations.
      */
     citations: jsonb("citations"),
+
+    /**
+     * Final answer state. Null for user messages.
+     */
+    status: answerStatusEnum("status"),
+
+    /**
+     * Claim counts and rejection reasons for the answer. Null for user messages.
+     */
+    diagnostics: jsonb("diagnostics"),
 
     createdAt: timestamp("created_at", {
       withTimezone: true,
