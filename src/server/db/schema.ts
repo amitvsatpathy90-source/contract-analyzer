@@ -71,6 +71,11 @@ export const documents = pgTable(
     storageKey: text("storage_key").notNull(),
 
     /**
+     * Human-readable reason when status is FAILED. Null otherwise.
+     */
+    failureReason: text("failure_reason"),
+
+    /**
      * Canonical extracted text used by retrieval and evidence verification.
      */
     extractedText: text("extracted_text"),
@@ -98,6 +103,28 @@ export const documents = pgTable(
     index("documents_status_idx").on(table.status),
   ],
 );
+
+/**
+ * Storage objects whose document rows are already deleted.
+ *
+ * Written in the same transaction as the delete, so an object removal that
+ * fails is retried instead of leaving confidential files behind unnoticed.
+ */
+export const pendingObjectDeletions = pgTable("pending_object_deletions", {
+  id: uuid("id").primaryKey(),
+
+  storageKey: text("storage_key").notNull(),
+
+  attempts: integer("attempts").notNull().default(0),
+
+  lastError: text("last_error"),
+
+  createdAt: timestamp("created_at", {
+    withTimezone: true,
+  })
+    .notNull()
+    .defaultNow(),
+});
 
 /**
  * Deterministic chunks created from canonical extracted text.

@@ -59,16 +59,26 @@ export async function DELETE(
   }
 
   try {
-    const deleted = await deleteDocument(parsed.data.id);
+    const result = await deleteDocument(parsed.data.id);
 
-    if (!deleted) {
+    if (result.status === "not_found") {
       return NextResponse.json(
         { error: "Document not found." },
         { status: 404 },
       );
     }
 
-    return NextResponse.json({ deleted: true });
+    if (result.status === "busy") {
+      return NextResponse.json(
+        { error: "The document is still being processed." },
+        { status: 409 },
+      );
+    }
+
+    return NextResponse.json({
+      deleted: true,
+      objectDeleted: result.objectDeleted,
+    });
   } catch (error) {
     console.error("Document deletion failed", { documentId: parsed.data.id, error });
 

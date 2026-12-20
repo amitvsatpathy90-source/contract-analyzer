@@ -79,6 +79,7 @@ describe("document extraction", () => {
           pageNumber: 1,
           startOffset: 0,
           endOffset: result.text.length,
+          content: "TEXT",
         },
       ],
     });

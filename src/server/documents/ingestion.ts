@@ -30,6 +30,7 @@ export async function ingestDocument(
   storage: ObjectStorage = getObjectStorage(),
 ) {
   const upload = await validateUpload(file);
+
   const documentId = randomUUID();
   const storageKey = createStorageKey(documentId, upload.filename);
 
@@ -91,6 +92,10 @@ export async function ingestDocument(
         .update(documents)
         .set({
           status: "FAILED",
+          failureReason:
+            error instanceof UnreadableDocumentError
+              ? error.message
+              : "The document could not be processed.",
           updatedAt: new Date(),
         })
         .where(eq(documents.id, documentId));

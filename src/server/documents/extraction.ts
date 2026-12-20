@@ -1,4 +1,4 @@
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import * as mammoth from "mammoth";
 import path from "node:path";
 
@@ -8,10 +8,17 @@ import {
   type SupportedMimeType,
 } from "./validation";
 
+/**
+ * What a PDF page contains. IMAGE_ONLY pages have no text layer and need OCR;
+ * BLANK pages have neither text nor images.
+ */
+export type PdfPageContent = "TEXT" | "IMAGE_ONLY" | "BLANK";
+
 export interface PdfPageSourceMapEntry {
   pageNumber: number;
   startOffset: number;
   endOffset: number;
+  content?: PdfPageContent;
 }
 
 export interface PdfSourceMap {
@@ -29,6 +36,26 @@ export class UnreadableDocumentError extends Error {
     super(message);
     this.name = "UnreadableDocumentError";
   }
+}
+
+const DEFAULT_MAX_PDF_PAGES = 300;
+const MIN_PAGE_TEXT_CHARS = 5;
+
+const IMAGE_OPERATORS = new Set<number>([
+  OPS.paintImageXObject,
+  OPS.paintInlineImageXObject,
+  OPS.paintImageMaskXObject,
+]);
+
+/**
+ * Maximum PDF page count (MAX_PDF_PAGES, default 300).
+ */
+function getMaxPdfPages(): number {
+  const configured = Number(process.env.MAX_PDF_PAGES ?? DEFAULT_MAX_PDF_PAGES);
+
+  return Number.isInteger(configured) && configured > 0
+    ? configured
+    : DEFAULT_MAX_PDF_PAGES;
 }
 
 function textFromPdfItem(item: unknown): string {
@@ -58,16 +85,38 @@ const loadingTask = getDocument({
   standardFontDataUrl,
 });
   const pageTexts: string[] = [];
+  const pageContents: PdfPageContent[] = [];
 
   try {
     const pdf = await loadingTask.promise;
+    const maxPages = getMaxPdfPages();
+
+    if (pdf.numPages > maxPages) {
+      throw new UnreadableDocumentError(
+        `The PDF has ${pdf.numPages} pages; the limit is ${maxPages}.`,
+      );
+    }
 
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
       const page = await pdf.getPage(pageNumber);
       const textContent = await page.getTextContent();
       const pageText = textContent.items.map(textFromPdfItem).join(" ");
+      const hasText =
+        (pageText.match(/[\p{L}\p{N}]/gu) ?? []).length >= MIN_PAGE_TEXT_CHARS;
+
+      let content: PdfPageContent = "TEXT";
+
+      if (!hasText) {
+        const operators = await page.getOperatorList();
+        content = operators.fnArray.some((operator) =>
+          IMAGE_OPERATORS.has(operator),
+        )
+          ? "IMAGE_ONLY"
+          : "BLANK";
+      }
 
       pageTexts.push(pageText);
+      pageContents.push(content);
       page.cleanup();
     }
 
@@ -83,6 +132,7 @@ const loadingTask = getDocument({
         pageNumber: index + 1,
         startOffset,
         endOffset,
+        content: pageContents[index],
       });
 
       offset = endOffset + (index < pageTexts.length - 1 ? 2 : 0);
@@ -92,7 +142,7 @@ const loadingTask = getDocument({
 
     if (!text.trim()) {
       throw new UnreadableDocumentError(
-        "The PDF contains no readable text. Scanned PDFs without a text layer are not supported.",
+        "The PDF contains no readable text. Scanned PDFs without a text layer are not supported yet.",
       );
     }
 

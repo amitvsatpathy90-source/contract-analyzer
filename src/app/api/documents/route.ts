@@ -4,8 +4,15 @@ import {
   DocumentIngestionError,
   ingestDocument,
 } from "@/server/documents/ingestion";
-import { listDocuments } from "@/server/documents/library";
-import { DocumentValidationError } from "@/server/documents/validation";
+import {
+  listDocuments,
+  runDocumentHousekeeping,
+} from "@/server/documents/library";
+import {
+  DocumentValidationError,
+  getMaxUploadBytes,
+  UploadTooLargeError,
+} from "@/server/documents/validation";
 
 export const runtime = "nodejs";
 
@@ -22,7 +29,23 @@ export async function GET() {
   }
 }
 
+// Multipart framing adds a little to the file size.
+const MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
+
 export async function POST(request: Request) {
+  const declaredLength = Number(request.headers.get("content-length"));
+  const maxBytes = getMaxUploadBytes();
+
+  if (
+    Number.isFinite(declaredLength) &&
+    declaredLength > maxBytes + MULTIPART_OVERHEAD_BYTES
+  ) {
+    return NextResponse.json(
+      { error: new UploadTooLargeError(maxBytes).message },
+      { status: 413 },
+    ); // rejected before the body is read
+  }
+
   let formData: FormData;
 
   try {
@@ -43,11 +66,17 @@ export async function POST(request: Request) {
     );
   }
 
+  await runDocumentHousekeeping();
+
   try {
     const document = await ingestDocument(value);
 
     return NextResponse.json({ document }, { status: 201 });
   } catch (error) {
+    if (error instanceof UploadTooLargeError) {
+      return NextResponse.json({ error: error.message }, { status: 413 });
+    }
+
     if (error instanceof DocumentValidationError) {
       return NextResponse.json(
         { error: error.message },

@@ -33,6 +33,7 @@ describe("chat service", () => {
   const createDocument = async (
     text: string,
     status: "READY" | "PROCESSING" | "FAILED" = "READY",
+    sourceMap: object | null = null,
   ) => {
     const documentId = randomUUID();
     createdIds.push(documentId);
@@ -44,6 +45,7 @@ describe("chat service", () => {
       status,
       storageKey: `documents/${documentId}/original.pdf`,
       extractedText: text,
+      sourceMap,
     });
 
     await db.insert(documentChunks).values({
@@ -137,6 +139,33 @@ describe("chat service", () => {
       occurrence: 0,
     });
     expect(history[1].diagnostics).toMatchObject({ acceptedClaims: 2 });
+  });
+
+  it("marks an answer PARTIAL when some PDF pages were not searched", async () => {
+    const text = "The liability cap is AED 100,000 per claim.";
+    const documentId = await createDocument(text, "READY", {
+      kind: "pdf",
+      pages: [
+        { pageNumber: 1, startOffset: 0, endOffset: text.length, content: "TEXT" },
+        { pageNumber: 2, startOffset: text.length, endOffset: text.length, content: "IMAGE_ONLY" },
+        { pageNumber: 3, startOffset: text.length, endOffset: text.length, content: "IMAGE_ONLY" },
+      ],
+    });
+
+    const events = await run(documentId, "What is the liability cap?", async function* () {
+      yield line({
+        passage: 1,
+        answer: "The cap is AED 100,000.",
+        quote: "The liability cap is AED 100,000 per claim.",
+      });
+    });
+
+    expect(stateOf(events)).toMatchObject({
+      state: "PARTIAL",
+      message: expect.stringContaining("2 page(s) have no readable text"),
+      diagnostics: { unreadablePages: [2, 3], acceptedClaims: 1 },
+    });
+    expect((await getChatHistory(documentId))[1].status).toBe("PARTIAL");
   });
 
   it("rejects a fabricated claim backed by a trivial quote", async () => {
