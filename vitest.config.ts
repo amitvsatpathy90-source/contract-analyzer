@@ -3,8 +3,10 @@ import path from "node:path";
 
 import { defineConfig } from "vitest/config";
 
+import { resolveTestDatabaseUrl } from "./tests/setup/test-database";
+
 export default defineConfig({
-resolve: {
+  resolve: {
     alias: {
       // Match the existing TypeScript/Next.js @/* alias.
       "@": path.resolve(process.cwd(), "src"),
@@ -14,5 +16,8 @@ resolve: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
     pool: "forks",
+    globalSetup: ["./tests/setup/global-setup.ts"],
+    // Point every test worker at the isolated test database.
+    env: { DATABASE_URL: resolveTestDatabaseUrl() },
   },
 });
