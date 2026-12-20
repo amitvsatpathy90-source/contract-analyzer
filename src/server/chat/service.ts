@@ -13,6 +13,7 @@ import {
   type CitationWarning,
   type ClaimRejection,
 } from "@/server/documents/claim-evidence";
+import { getUnreadablePages } from "@/server/documents/coverage";
 import type { EvidenceMatch } from "@/server/documents/evidence";
 import {
   dominantScript,
@@ -56,6 +57,8 @@ export interface AnswerDiagnostics {
   duplicateClaims: number;
   malformedLines: number;
   rejected: Partial<Record<ClaimRejection, number>>;
+  /** PDF pages with no text layer; they were not searched. */
+  unreadablePages: number[];
   incompleteReason?: string;
   retrievalReason?: "no_match" | "script_mismatch";
 }
@@ -91,7 +94,7 @@ const NO_SUPPORT_ANSWER =
 const STATE_MESSAGES: Record<AnswerState, string> = {
   ANSWERED: "Every claim has a quote located in the document.",
   PARTIAL:
-    "Some claims were rejected or the model output was incomplete. This answer may be missing information.",
+    "Some claims were rejected, the model output was incomplete, or some pages were not searched. This answer may be missing information.",
   NO_EVIDENCE:
     "The model returned no claim with a quote that could be located in the retrieved passages.",
   NO_PASSAGES:
@@ -115,7 +118,24 @@ function createDiagnostics(): AnswerDiagnostics {
     duplicateClaims: 0,
     malformedLines: 0,
     rejected: {},
+    unreadablePages: [],
   };
+}
+
+/**
+ * Describes a final state, noting pages that were not searched.
+ */
+function describeState(
+  status: AnswerState,
+  diagnostics: AnswerDiagnostics,
+): string {
+  const unreadable = diagnostics.unreadablePages.length;
+
+  if (unreadable === 0 || status === "MODEL_ERROR" || status === "ABORTED") {
+    return STATE_MESSAGES[status];
+  }
+
+  return `${STATE_MESSAGES[status]} ${unreadable} page(s) have no readable text and were not searched.`;
 }
 
 function parseStreamingClaim(line: string) {
@@ -131,6 +151,7 @@ async function loadDocument(documentId: string) {
     .select({
       status: documents.status,
       extractedText: documents.extractedText,
+      sourceMap: documents.sourceMap,
     })
     .from(documents)
     .where(eq(documents.id, documentId))
@@ -177,7 +198,7 @@ export async function* streamAnswerQuestion(
     persistAttempted = true;
     await saveAssistantMessage({
       documentId,
-      content: answerText || STATE_MESSAGES[status],
+      content: answerText || describeState(status, diagnostics),
       citations,
       status,
       diagnostics,
@@ -191,7 +212,7 @@ export async function* streamAnswerQuestion(
     yield {
       type: "answer_state",
       state: status,
-      message: STATE_MESSAGES[status],
+      message: describeState(status, diagnostics),
       diagnostics,
     };
 
@@ -232,6 +253,7 @@ export async function* streamAnswerQuestion(
     }
 
     const documentText = document.extractedText;
+    diagnostics.unreadablePages = getUnreadablePages(document.sourceMap).slice(0, 100);
 
     await saveUserMessage(documentId, question);
     userMessageSaved = true;
@@ -388,7 +410,10 @@ export async function* streamAnswerQuestion(
 
     if (diagnostics.acceptedClaims > 0) {
       status =
-        rejectedTotal > 0 || diagnostics.malformedLines > 0 || streamFailure
+        rejectedTotal > 0 ||
+        diagnostics.malformedLines > 0 ||
+        diagnostics.unreadablePages.length > 0 ||
+        streamFailure
           ? "PARTIAL"
           : "ANSWERED";
     } else if (

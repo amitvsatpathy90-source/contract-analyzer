@@ -5,6 +5,7 @@ vi.mock("@/server/documents/library", () => ({
   deleteDocument: vi.fn(),
   getDocument: vi.fn(),
   getDocumentWithStorageKey: vi.fn(),
+  runDocumentHousekeeping: vi.fn(),
 }));
 
 import { deleteDocument, getDocument, listDocuments } from "@/server/documents/library";
@@ -28,9 +29,11 @@ describe("document library routes", () => {
       filename: "contract.pdf",
       mimeType: "application/pdf",
       status: "READY",
+      failureReason: null,
       createdAt: new Date("2026-09-25T12:00:00.000Z"),
       updatedAt: new Date("2026-09-25T12:00:00.000Z"),
       sourceMap: { kind: "pdf" },
+      unreadablePages: [],
     });
 
     const response = await detailGet(
@@ -44,7 +47,10 @@ describe("document library routes", () => {
 
   it("deletes a document", async () => {
     const documentId = "9b3e1e74-06b1-4d95-9fe0-b7c5a8fc8a90";
-    vi.mocked(deleteDocument).mockResolvedValueOnce(true);
+    vi.mocked(deleteDocument).mockResolvedValueOnce({
+      status: "deleted",
+      objectDeleted: true,
+    });
 
     const response = await DELETE(
       new Request(`http://localhost/api/documents/${documentId}`, {
@@ -54,13 +60,16 @@ describe("document library routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ deleted: true });
+    expect(await response.json()).toEqual({
+      deleted: true,
+      objectDeleted: true,
+    });
     expect(deleteDocument).toHaveBeenCalledWith(documentId);
   });
 
   it("returns 404 when deleting an unknown document", async () => {
     const documentId = "9b3e1e74-06b1-4d95-9fe0-b7c5a8fc8a90";
-    vi.mocked(deleteDocument).mockResolvedValueOnce(false);
+    vi.mocked(deleteDocument).mockResolvedValueOnce({ status: "not_found" });
 
     const response = await DELETE(
       new Request(`http://localhost/api/documents/${documentId}`, {
@@ -70,6 +79,20 @@ describe("document library routes", () => {
     );
 
     expect(response.status).toBe(404);
+  });
+
+  it("returns 409 when deleting a document that is still processing", async () => {
+    const documentId = "9b3e1e74-06b1-4d95-9fe0-b7c5a8fc8a90";
+    vi.mocked(deleteDocument).mockResolvedValueOnce({ status: "busy" });
+
+    const response = await DELETE(
+      new Request(`http://localhost/api/documents/${documentId}`, {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: documentId }) },
+    );
+
+    expect(response.status).toBe(409);
   });
 
   it("rejects an invalid document id", async () => {

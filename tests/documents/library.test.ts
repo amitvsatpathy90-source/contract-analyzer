@@ -1,14 +1,20 @@
 import { randomUUID } from "node:crypto";
 
 import { arrayContains, eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { db, postgresClient } from "@/server/db/client";
-import { documentChunks, documents, messages } from "@/server/db/schema";
+import {
+  documentChunks,
+  documents,
+  messages,
+  pendingObjectDeletions,
+} from "@/server/db/schema";
 import {
   deleteDocument,
   getDocument,
   listDocuments,
+  processPendingObjectDeletions,
 } from "@/server/documents/library";
 import type { ObjectStorage } from "@/server/documents/storage";
 
@@ -146,7 +152,10 @@ describe("document library", () => {
     });
 
     try {
-      await expect(deleteDocument(documentId, storage)).resolves.toBe(true);
+      await expect(deleteDocument(documentId, storage)).resolves.toEqual({
+        status: "deleted",
+        objectDeleted: true,
+      });
       await expect(getDocument(documentId)).resolves.toBeNull();
       await expect(
         db
@@ -167,29 +176,103 @@ describe("document library", () => {
     }
   });
 
-  it("keeps the document when object storage deletion fails", async () => {
+  it("deletes the rows and queues the file when object storage fails", async () => {
     const documentId = randomUUID();
-    const storage = new TestObjectStorage();
-    storage.shouldFailDelete = true;
+    const storageKey = `documents/${documentId}/original.pdf`;
+    const failing = new TestObjectStorage();
+    failing.shouldFailDelete = true;
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     await db.insert(documents).values({
       id: documentId,
       filename: "contract.pdf",
       mimeType: "application/pdf",
       status: "READY",
-      storageKey: `documents/${documentId}/original.pdf`,
+      storageKey,
       extractedText: "Contract text.",
     });
 
     try {
-      await expect(deleteDocument(documentId, storage)).rejects.toThrow(
-        "storage delete failed",
-      );
-      await expect(getDocument(documentId)).resolves.toMatchObject({
-        id: documentId,
+      await expect(deleteDocument(documentId, failing)).resolves.toEqual({
+        status: "deleted",
+        objectDeleted: false,
+      });
+      await expect(getDocument(documentId)).resolves.toBeNull();
+
+      const [pending] = await db
+        .select()
+        .from(pendingObjectDeletions)
+        .where(eq(pendingObjectDeletions.storageKey, storageKey));
+      expect(pending).toMatchObject({ attempts: 1 });
+
+      const working = new TestObjectStorage();
+      await processPendingObjectDeletions(working, 1000);
+      await expect(
+        db
+          .select()
+          .from(pendingObjectDeletions)
+          .where(eq(pendingObjectDeletions.storageKey, storageKey)),
+      ).resolves.toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+      await db
+        .delete(pendingObjectDeletions)
+        .where(eq(pendingObjectDeletions.storageKey, storageKey));
+      await db.delete(documents).where(eq(documents.id, documentId));
+    }
+  });
+
+  it("reports unknown documents and refuses ones still processing", async () => {
+    const processingId = randomUUID();
+
+    await db.insert(documents).values({
+      id: processingId,
+      filename: "uploading.pdf",
+      mimeType: "application/pdf",
+      status: "PROCESSING",
+      storageKey: `documents/${processingId}/original.pdf`,
+    });
+
+    try {
+      await expect(
+        deleteDocument(randomUUID(), new TestObjectStorage()),
+      ).resolves.toEqual({ status: "not_found" });
+      await expect(
+        deleteDocument(processingId, new TestObjectStorage()),
+      ).resolves.toEqual({ status: "busy" });
+      await expect(getDocument(processingId)).resolves.toMatchObject({
+        status: "PROCESSING",
       });
     } finally {
-      await db.delete(documents).where(eq(documents.id, documentId));
+      await db.delete(documents).where(eq(documents.id, processingId));
+    }
+  });
+
+  it("fails documents stuck in PROCESSING and makes them deletable", async () => {
+    const staleId = randomUUID();
+    const storage = new TestObjectStorage();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await db.insert(documents).values({
+      id: staleId,
+      filename: "crashed.pdf",
+      mimeType: "application/pdf",
+      status: "PROCESSING",
+      storageKey: `documents/${staleId}/original.pdf`,
+      updatedAt: new Date(Date.now() - 60 * 60 * 1000),
+    });
+
+    try {
+      await expect(getDocument(staleId)).resolves.toMatchObject({
+        status: "FAILED",
+        failureReason: expect.stringContaining("did not finish"),
+      });
+      await expect(deleteDocument(staleId, storage)).resolves.toMatchObject({
+        status: "deleted",
+      });
+    } finally {
+      errorSpy.mockRestore();
+      await db.delete(documents).where(eq(documents.id, staleId));
     }
   });
 

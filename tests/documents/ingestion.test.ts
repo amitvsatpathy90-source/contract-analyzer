@@ -11,6 +11,8 @@ import {
 import {
   PDF_MIME_TYPE,
 } from "@/server/documents/validation";
+import { getUnreadablePages } from "@/server/documents/coverage";
+import { createPdfPages } from "./support/fixtures";
 import { InMemoryObjectStorage } from "./support/in-memory-object-storage";
 
 function createPdf(text: string | null): Uint8Array {
@@ -106,8 +108,38 @@ describe("document ingestion", () => {
     expect(failed).toHaveLength(1);
     expect(failed[0].status).toBe("FAILED");
     expect(failed[0].extractedText).toBeNull();
+    expect(failed[0].failureReason).toContain("no readable text");
 
     await db.delete(documents).where(eq(documents.id, failed[0].id));
+  });
+
+  it("stores a mixed PDF as READY and records the image-only pages", async () => {
+    const storage = new InMemoryObjectStorage();
+    const pdf = createPdfPages([
+      { text: "Payment terms are due within thirty days." },
+      "image",
+    ]);
+
+    const result = await ingestDocument(
+      {
+        name: `mixed-${randomUUID()}.pdf`,
+        type: PDF_MIME_TYPE,
+        arrayBuffer: async () => pdf.buffer as ArrayBuffer,
+      },
+      storage,
+    );
+
+    try {
+      const [document] = await db
+        .select()
+        .from(documents)
+        .where(eq(documents.id, result.id));
+
+      expect(document.status).toBe("READY");
+      expect(getUnreadablePages(document.sourceMap)).toEqual([2]);
+    } finally {
+      await db.delete(documents).where(eq(documents.id, result.id));
+    }
   });
 
   afterAll(async () => {

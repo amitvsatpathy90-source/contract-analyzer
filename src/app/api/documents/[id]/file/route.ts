@@ -39,6 +39,7 @@ export async function GET(
         "Content-Type": document.mimeType,
         "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(document.filename)}`,
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (error) {
