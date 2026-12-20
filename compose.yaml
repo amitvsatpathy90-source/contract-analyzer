@@ -12,7 +12,7 @@ services:
 
     ports:
       # The Next.js process runs on the Mac, so it connects through localhost.
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
 
     volumes:
       # Keep database state when the container is recreated.

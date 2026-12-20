@@ -19,13 +19,13 @@
     "docx-preview": "^0.4.1",
     "drizzle-orm": "^0.45.3",
     "mammoth": "^1.12.3",
-    "next": "16.3.5",
+    "next": "16.4.6",
     "openai": "^7.21.0",
     "pdfjs-dist": "^6.3.289",
     "postgres": "^3.4.9",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
@@ -38,11 +38,11 @@
     "dotenv": "^18.0.2",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9",
-    "eslint-config-next": "16.3.5",
+    "eslint-config-next": "16.4.6",
     "playwright": "^1.63.0",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "vitest": "^5.0.1"
+    "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@12.5.1"
 }
