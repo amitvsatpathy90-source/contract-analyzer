@@ -34,6 +34,8 @@ jobs:
       DATABASE_URL: postgresql://contract_analyzer:contract_analyzer@localhost:5432/contract_analyzer
       STORAGE_MODE: local
       STORAGE_LOCAL_DIR: .data/objects
+      BETTER_AUTH_SECRET: ci-only-secret-not-used-anywhere-else-0000
+      BETTER_AUTH_URL: http://localhost:3000
     steps:
       # Actions are pinned to commit SHAs; update them deliberately.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { requireActor } from "@/server/auth/guard";
+
 import { getDocumentWithStorageKey } from "@/server/documents/library";
 import { getObjectStorage } from "@/server/documents/storage";
 
@@ -9,9 +11,12 @@ export const runtime = "nodejs";
 const paramsSchema = z.object({ id: z.uuid() });
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const { response: denied } = await requireActor(request);
+  if (denied) return denied;
+
   const parsed = paramsSchema.safeParse(await context.params);
 
   if (!parsed.success) {

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@/server/auth/guard", () => ({
+  requireActor: vi.fn(async () => ({ actor: { userId: "u", firmId: "f", role: "lawyer" } })),
+}));
+
 vi.mock("@/server/documents/library", () => ({
   listDocuments: vi.fn(),
   deleteDocument: vi.fn(),
@@ -16,7 +20,7 @@ describe("document library routes", () => {
   it("lists documents", async () => {
     vi.mocked(listDocuments).mockResolvedValueOnce([]);
 
-    const response = await listGet();
+    const response = await listGet(new Request("http://localhost/api/documents"));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ documents: [] });

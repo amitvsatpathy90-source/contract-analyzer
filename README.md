@@ -23,3 +23,15 @@ The implementation uses deterministic retrieval and a small set of reusable back
 Status:
 The core backend is implemented, but the assignment is only partially complete.
 The application UI, citation highlighting, multi-document Q&A, contract comparison, and Part C agentic research are still pending.
+
+## Authentication
+
+Sign-up is invite-only and two-factor authentication is mandatory.
+
+1. Set `BETTER_AUTH_SECRET` (`openssl rand -base64 32`) and `BETTER_AUTH_URL` in `.env`.
+2. `pnpm db:migrate`
+3. `pnpm firm:bootstrap "<firm name>" <admin email>`, then open the printed link.
+4. Remove a user with `pnpm firm:revoke <email>`.
+
+Documents are not yet isolated per firm or matter: do not load real client data.
+In deployment, the reverse proxy must overwrite `x-forwarded-for`, or rate limits can be bypassed.

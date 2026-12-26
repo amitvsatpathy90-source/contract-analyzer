@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@/server/auth/guard", () => ({
+  requireActor: vi.fn(async () => ({ actor: { userId: "u", firmId: "f", role: "lawyer" } })),
+}));
+
 vi.mock("@/server/chat/service", () => ({
   streamAnswerQuestion: vi.fn(),
 }));
