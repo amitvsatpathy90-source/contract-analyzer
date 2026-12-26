@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { requireActor } from "@/server/auth/guard";
+
 import { resolveCitationTarget } from "@/server/documents/citation-location";
 
 export const runtime = "nodejs";
@@ -11,6 +13,9 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const { response: denied } = await requireActor(request);
+  if (denied) return denied;
+
   const parsedParams = paramsSchema.safeParse(await context.params);
 
   if (!parsedParams.success) {

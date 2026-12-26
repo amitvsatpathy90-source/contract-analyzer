@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { requireActor } from "@/server/auth/guard";
+
 import {
   DocumentIngestionError,
   ingestDocument,
@@ -16,7 +18,10 @@ import {
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const { response: denied } = await requireActor(request);
+  if (denied) return denied;
+
   try {
     return NextResponse.json({ documents: await listDocuments() });
   } catch (error) {
@@ -33,6 +38,9 @@ export async function GET() {
 const MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
 
 export async function POST(request: Request) {
+  const { response: denied } = await requireActor(request);
+  if (denied) return denied;
+
   const declaredLength = Number(request.headers.get("content-length"));
   const maxBytes = getMaxUploadBytes();
 

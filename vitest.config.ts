@@ -18,6 +18,10 @@ export default defineConfig({
     pool: "forks",
     globalSetup: ["./tests/setup/global-setup.ts"],
     // Point every test worker at the isolated test database.
-    env: { DATABASE_URL: resolveTestDatabaseUrl() },
+    env: {
+      DATABASE_URL: resolveTestDatabaseUrl(),
+      BETTER_AUTH_SECRET: "test-only-secret-not-used-anywhere-else-000",
+      BETTER_AUTH_URL: "http://localhost",
+    },
   },
 });

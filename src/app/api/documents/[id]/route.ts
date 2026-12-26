@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { requireActor } from "@/server/auth/guard";
+
 import { deleteDocument, getDocument } from "@/server/documents/library";
 
 export const runtime = "nodejs";
@@ -12,9 +14,12 @@ function parseParams(params: { id: string }) {
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const { response: denied } = await requireActor(request);
+  if (denied) return denied;
+
   const parsed = parseParams(await context.params);
 
   if (!parsed.success) {
@@ -46,9 +51,12 @@ export async function GET(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const { response: denied } = await requireActor(request);
+  if (denied) return denied;
+
   const parsed = parseParams(await context.params);
 
   if (!parsed.success) {

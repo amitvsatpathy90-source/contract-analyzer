@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { requireActor } from "@/server/auth/guard";
+
 import { getChatHistory } from "@/server/chat/history";
 import {
   streamAnswerQuestion,
@@ -21,6 +23,9 @@ function encodeEvent(event: ChatStreamEvent): Uint8Array {
 }
 
 export async function GET(request: Request) {
+  const { response: denied } = await requireActor(request);
+  if (denied) return denied;
+
   const documentId = new URL(request.url).searchParams.get("documentId");
   const parsed = z.uuid().safeParse(documentId);
 
@@ -46,6 +51,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const { response: denied } = await requireActor(request);
+  if (denied) return denied;
+
   let body: unknown;
 
   try {
