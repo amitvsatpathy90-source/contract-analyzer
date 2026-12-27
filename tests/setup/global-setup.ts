@@ -4,7 +4,8 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 
-import { resolveTestDatabaseUrl } from "./test-database";
+import { ensureAppLogin } from "../../scripts/db-roles.mjs";
+import { resolveAppTestDatabaseUrl, resolveTestDatabaseUrl } from "./test-database";
 
 /**
  * Creates the test database if missing and applies all migrations.
@@ -40,4 +41,6 @@ export default async function setup(): Promise<void> {
   } finally {
     await client.end();
   }
+
+  await ensureAppLogin(testUrl.toString(), resolveAppTestDatabaseUrl());
 }

@@ -1,11 +1,17 @@
 import { randomUUID } from "node:crypto";
 
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, test } from "vitest";
 
-import { db, postgresClient } from "@/server/db/client";
+import { postgresClient } from "@/server/db/client";
+import { runAs } from "@/server/db/scope";
 import { documentChunks, documents } from "@/server/db/schema";
 import { dominantScript, retrieveChunks } from "@/server/documents/retrieval";
+import { createTenant, ownerClient, ownerDb } from "../support/tenant";
+
+const tenant = await createTenant();
+// Every test body runs as a tenant admin.
+const it = (name: string, body: () => void | Promise<void>) => test(name, () => runAs(tenant.actor, body));
 
 describe("retrieval with Hindi text and stopwords", () => {
   const ids: string[] = [];
@@ -14,15 +20,17 @@ describe("retrieval with Hindi text and stopwords", () => {
     const documentId = randomUUID();
     ids.push(documentId);
 
-    await db.insert(documents).values({
+    await ownerDb.insert(documents).values({
       id: documentId,
+      firmId: tenant.firmId,
+      matterId: tenant.matterId,
       filename: "doc.pdf",
       mimeType: "application/pdf",
       status: "READY",
       storageKey: `documents/${documentId}/original.pdf`,
       extractedText: text,
     });
-    await db.insert(documentChunks).values({
+    await ownerDb.insert(documentChunks).values({
       id: randomUUID(),
       documentId,
       chunkIndex: 0,
@@ -37,10 +45,11 @@ describe("retrieval with Hindi text and stopwords", () => {
 
   afterAll(async () => {
     for (const id of ids) {
-      await db.delete(documents).where(eq(documents.id, id));
+      await ownerDb.delete(documents).where(eq(documents.id, id));
     }
 
     await postgresClient.end();
+    await ownerClient.end();
   });
 
   it("retrieves Devanagari passages for a Hindi question", async () => {

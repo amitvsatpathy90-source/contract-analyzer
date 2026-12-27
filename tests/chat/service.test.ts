@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { arrayContains, eq } from "drizzle-orm";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, test, vi } from "vitest";
 
 vi.mock("@/server/chat/history", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/server/chat/history")>();
@@ -12,7 +12,8 @@ vi.mock("@/server/chat/history", async (importOriginal) => {
   };
 });
 
-import { db, postgresClient } from "@/server/db/client";
+import { postgresClient } from "@/server/db/client";
+import { runAs } from "@/server/db/scope";
 import { documentChunks, documents, messages } from "@/server/db/schema";
 import {
   getChatHistory,
@@ -22,6 +23,11 @@ import {
   streamAnswerQuestion,
   type ChatStreamEvent,
 } from "@/server/chat/service";
+import { createTenant, ownerClient, ownerDb } from "../support/tenant";
+
+const tenant = await createTenant();
+// Every test body runs as a tenant admin.
+const it = (name: string, body: () => void | Promise<void>) => test(name, () => runAs(tenant.actor, body));
 
 type ModelStream = () => AsyncGenerator<string>;
 
@@ -38,8 +44,10 @@ describe("chat service", () => {
     const documentId = randomUUID();
     createdIds.push(documentId);
 
-    await db.insert(documents).values({
+    await ownerDb.insert(documents).values({
       id: documentId,
+      firmId: tenant.firmId,
+      matterId: tenant.matterId,
       filename: "case.pdf",
       mimeType: "application/pdf",
       status,
@@ -48,7 +56,7 @@ describe("chat service", () => {
       sourceMap,
     });
 
-    await db.insert(documentChunks).values({
+    await ownerDb.insert(documentChunks).values({
       id: randomUUID(),
       documentId,
       chunkIndex: 0,
@@ -86,11 +94,12 @@ describe("chat service", () => {
 
   afterAll(async () => {
     for (const id of createdIds) {
-      await db.delete(messages).where(arrayContains(messages.documentIds, [id]));
-      await db.delete(documents).where(eq(documents.id, id));
+      await ownerDb.delete(messages).where(arrayContains(messages.documentIds, [id]));
+      await ownerDb.delete(documents).where(eq(documents.id, id));
     }
 
     await postgresClient.end();
+    await ownerClient.end();
   });
 
   it("streams located claims, persists them and ends ANSWERED", async () => {

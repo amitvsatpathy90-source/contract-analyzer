@@ -5,7 +5,7 @@ import {
   ModelStreamIncompleteError,
   streamModelAnswer,
 } from "@/server/ai/client";
-import { db } from "@/server/db/client";
+import { scoped } from "@/server/db/scope";
 import { documents } from "@/server/db/schema";
 import {
   locateClaimQuote,
@@ -147,7 +147,7 @@ function parseStreamingClaim(line: string) {
 }
 
 async function loadDocument(documentId: string) {
-  const [document] = await db
+  const [document] = await scoped((tx) => tx
     .select({
       status: documents.status,
       extractedText: documents.extractedText,
@@ -155,7 +155,7 @@ async function loadDocument(documentId: string) {
     })
     .from(documents)
     .where(eq(documents.id, documentId))
-    .limit(1);
+    .limit(1));
 
   return document;
 }

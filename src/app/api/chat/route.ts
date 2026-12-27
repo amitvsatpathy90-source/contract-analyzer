@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { requireActor } from "@/server/auth/guard";
+import { audit, runAs, scoped } from "@/server/db/scope";
 
 import { getChatHistory } from "@/server/chat/history";
 import {
   streamAnswerQuestion,
   type ChatStreamEvent,
 } from "@/server/chat/service";
+import { getDocument } from "@/server/documents/library";
 
 export const runtime = "nodejs";
 
@@ -23,8 +25,8 @@ function encodeEvent(event: ChatStreamEvent): Uint8Array {
 }
 
 export async function GET(request: Request) {
-  const { response: denied } = await requireActor(request);
-  if (denied) return denied;
+  const { actor, response: denied } = await requireActor(request);
+  if (!actor) return denied;
 
   const documentId = new URL(request.url).searchParams.get("documentId");
   const parsed = z.uuid().safeParse(documentId);
@@ -37,8 +39,12 @@ export async function GET(request: Request) {
   }
 
   try {
+    if (!(await runAs(actor, () => getDocument(parsed.data)))) {
+      return NextResponse.json({ error: "Document not found." }, { status: 404 });
+    }
+
     return NextResponse.json({
-      messages: await getChatHistory(parsed.data),
+      messages: await runAs(actor, () => getChatHistory(parsed.data)),
     });
   } catch (error) {
     console.error("Chat history request failed", { error });
@@ -51,8 +57,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { response: denied } = await requireActor(request);
-  if (denied) return denied;
+  const { actor, response: denied } = await requireActor(request);
+  if (!actor) return denied;
 
   let body: unknown;
 
@@ -74,12 +80,19 @@ export async function POST(request: Request) {
     );
   }
 
+  if (!(await runAs(actor, () => getDocument(parsed.data.documentId)))) {
+    return NextResponse.json({ error: "Document not found." }, { status: 404 });
+  }
+
+  await runAs(actor, () => scoped((tx) => audit(tx, "chat.question", parsed.data.documentId)));
+
   const streamController = new AbortController();
   const abortStream = () => streamController.abort();
   request.signal.addEventListener("abort", abortStream, { once: true });
 
   let closed = false;
-  const stream = new ReadableStream<Uint8Array>({
+  // The actor scope follows the stream's async work.
+  const stream = runAs(actor, () => new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
         for await (const event of streamAnswerQuestion(
@@ -106,7 +119,7 @@ export async function POST(request: Request) {
     cancel() {
       streamController.abort();
     },
-  });
+  }));
 
   return new Response(stream, {
     status: 200,

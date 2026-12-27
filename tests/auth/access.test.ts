@@ -6,8 +6,9 @@ import { POST as authPost } from "@/app/api/auth/[...all]/route";
 import { GET as listDocuments, POST as upload } from "@/app/api/documents/route";
 import { POST as invite } from "@/app/api/invites/route";
 import { acceptInvite, createInvite } from "@/server/auth/invites";
-import { db, postgresClient } from "@/server/db/client";
+import { postgresClient } from "@/server/db/client";
 import { authUsers, firmMemberships, firms } from "@/server/db/schema";
+import { ownerClient, ownerDb as db } from "../support/tenant";
 
 const ORIGIN = "http://localhost";
 const PASSWORD = "correct-horse-battery";
@@ -66,6 +67,7 @@ afterAll(async () => {
   for (const email of emails) await db.delete(authUsers).where(eq(authUsers.email, email));
   await db.delete(firms).where(eq(firms.id, firmId));
   await postgresClient.end();
+  await ownerClient.end();
 });
 
 describe("access control", () => {
@@ -114,7 +116,7 @@ describe("access control", () => {
 
     expect((await invite(post("/api/invites", body, lawyer))).status).toBe(403);
     expect((await invite(post("/api/invites", body, admin))).status).toBe(201);
-    expect((await listDocuments(get(customer))).status).toBe(403);
+    expect((await upload(post("/api/documents", {}, customer))).status).toBe(403);
   });
 
   it("revokes access as soon as membership is removed", async () => {

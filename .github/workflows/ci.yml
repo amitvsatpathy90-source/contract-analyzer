@@ -31,7 +31,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://contract_analyzer:contract_analyzer@localhost:5432/contract_analyzer
+      MIGRATION_DATABASE_URL: postgresql://contract_analyzer:contract_analyzer@localhost:5432/contract_analyzer
+      DATABASE_URL: postgresql://contract_app:ci-only-password@localhost:5432/contract_analyzer
       STORAGE_MODE: local
       STORAGE_LOCAL_DIR: .data/objects
       BETTER_AUTH_SECRET: ci-only-secret-not-used-anywhere-else-0000
@@ -48,6 +49,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm db:migrate
+      - run: pnpm db:roles
       - run: pnpm db:check
       - run: pnpm test
       - run: pnpm build

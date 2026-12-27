@@ -14,7 +14,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:check": "drizzle-kit check",
     "firm:bootstrap": "node scripts/firm-admin.mjs bootstrap",
-    "firm:revoke": "node scripts/firm-admin.mjs revoke"
+    "firm:revoke": "node scripts/firm-admin.mjs revoke",
+    "db:roles": "node scripts/db-roles.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1139.0",

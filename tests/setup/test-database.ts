@@ -11,10 +11,10 @@ const TEST_DATABASE_NAME = /^[a-z0-9_]+_test$/;
  */
 export function resolveTestDatabaseUrl(): string {
   const explicit = process.env.TEST_DATABASE_URL;
-  const base = process.env.DATABASE_URL;
+  const base = process.env.MIGRATION_DATABASE_URL;
 
   if (!explicit && !base) {
-    throw new Error("DATABASE_URL or TEST_DATABASE_URL is required to run tests.");
+    throw new Error("MIGRATION_DATABASE_URL or TEST_DATABASE_URL is required to run tests.");
   }
 
   const url = new URL(explicit ?? (base as string));
@@ -29,5 +29,13 @@ export function resolveTestDatabaseUrl(): string {
     );
   }
 
+  return url.toString();
+}
+
+/** Same test database, connected as the restricted app login. */
+export function resolveAppTestDatabaseUrl(): string {
+  const url = new URL(resolveTestDatabaseUrl());
+  url.username = "contract_app_test";
+  url.password = "contract_app_test"; // local and CI test databases only
   return url.toString();
 }

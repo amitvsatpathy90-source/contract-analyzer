@@ -1,4 +1,4 @@
-import { bigint, boolean, index, integer, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, index, integer, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = () => time("created_at").notNull().defaultNow();
@@ -89,7 +89,7 @@ export const firmMemberships = pgTable("firm_memberships", {
   firmId: firmRef(),
   role: firmRoleEnum("role").notNull(),
   createdAt: createdAt(),
-});
+}, (t) => [uniqueIndex("firm_memberships_firm_user_uq").on(t.firmId, t.userId)]);
 
 /** Single-use invitations. Only the token hash is stored. */
 export const firmInvites = pgTable("firm_invites", {

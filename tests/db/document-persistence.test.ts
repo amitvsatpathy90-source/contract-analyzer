@@ -1,24 +1,32 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
 
-import { db, postgresClient } from "@/server/db/client";
+import { postgresClient } from "@/server/db/client";
+import { runAs } from "@/server/db/scope";
 import { documents } from "@/server/db/schema";
+import { createTenant, ownerClient, ownerDb } from "../support/tenant";
+
+const tenant = await createTenant();
+// Every test body runs as a tenant admin.
+const it = (name: string, body: () => void | Promise<void>) => test(name, () => runAs(tenant.actor, body));
 
 describe("document persistence", () => {
   it("creates, updates, reads and deletes a document", async () => {
     const documentId = randomUUID();
 
-    await db.insert(documents).values({
+    await ownerDb.insert(documents).values({
       id: documentId,
+      firmId: tenant.firmId,
+      matterId: tenant.matterId,
       filename: "sample-contract.pdf",
       mimeType: "application/pdf",
       status: "PROCESSING",
       storageKey: `documents/${documentId}/sample-contract.pdf`,
     });
 
-    const processingDocument = await db
+    const processingDocument = await ownerDb
       .select()
       .from(documents)
       .where(eq(documents.id, documentId));
@@ -26,7 +34,7 @@ describe("document persistence", () => {
     expect(processingDocument).toHaveLength(1);
     expect(processingDocument[0].status).toBe("PROCESSING");
 
-    await db
+    await ownerDb
       .update(documents)
       .set({
         status: "READY",
@@ -35,7 +43,7 @@ describe("document persistence", () => {
       })
       .where(eq(documents.id, documentId));
 
-    const readyDocument = await db
+    const readyDocument = await ownerDb
       .select()
       .from(documents)
       .where(eq(documents.id, documentId));
@@ -45,11 +53,11 @@ describe("document persistence", () => {
       "readable text",
     );
 
-    await db
+    await ownerDb
       .delete(documents)
       .where(eq(documents.id, documentId));
 
-    const deletedDocument = await db
+    const deletedDocument = await ownerDb
       .select()
       .from(documents)
       .where(eq(documents.id, documentId));
@@ -59,5 +67,6 @@ describe("document persistence", () => {
 
   afterAll(async () => {
     await postgresClient.end();
+    await ownerClient.end();
   });
 });

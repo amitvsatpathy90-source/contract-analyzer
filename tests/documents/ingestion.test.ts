@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, test } from "vitest";
 
-import { db, postgresClient } from "@/server/db/client";
+import { postgresClient } from "@/server/db/client";
+import { runAs } from "@/server/db/scope";
 import { documentChunks, documents } from "@/server/db/schema";
 import {
   DocumentIngestionError,
@@ -14,6 +15,11 @@ import {
 import { getUnreadablePages } from "@/server/documents/coverage";
 import { createPdfPages } from "./support/fixtures";
 import { InMemoryObjectStorage } from "./support/in-memory-object-storage";
+import { createTenant, ownerClient, ownerDb } from "../support/tenant";
+
+const tenant = await createTenant();
+// Every test body runs as a tenant admin.
+const it = (name: string, body: () => void | Promise<void>) => test(name, () => runAs(tenant.actor, body));
 
 function createPdf(text: string | null): Uint8Array {
   const objects = [
@@ -57,6 +63,7 @@ describe("document ingestion", () => {
   it("stores a readable document and marks it READY", async () => {
     const storage = new InMemoryObjectStorage();
     const result = await ingestDocument(
+        tenant.matterId,
       {
         name: "sample-contract.pdf",
         type: PDF_MIME_TYPE,
@@ -65,7 +72,7 @@ describe("document ingestion", () => {
       storage,
     );
 
-    const [document] = await db
+    const [document] = await ownerDb
       .select()
       .from(documents)
       .where(eq(documents.id, result.id));
@@ -74,7 +81,7 @@ describe("document ingestion", () => {
     expect(document.extractedText).toContain("Payment terms are due within thirty days.");
     expect(storage.has(result.storageKey)).toBe(true);
 
-    const chunks = await db
+    const chunks = await ownerDb
       .select()
       .from(documentChunks)
       .where(eq(documentChunks.documentId, result.id));
@@ -85,7 +92,7 @@ describe("document ingestion", () => {
       chunks[0].text,
     );
 
-    await db.delete(documents).where(eq(documents.id, result.id));
+    await ownerDb.delete(documents).where(eq(documents.id, result.id));
   });
 
   it("stores a failed document when a PDF has no readable text", async () => {
@@ -96,11 +103,11 @@ describe("document ingestion", () => {
       arrayBuffer: async () => createPdf(null).buffer as ArrayBuffer,
     };
 
-    await expect(ingestDocument(upload, storage)).rejects.toMatchObject({
+    await expect(ingestDocument(tenant.matterId, upload, storage)).rejects.toMatchObject({
       statusCode: 422,
     } satisfies Partial<DocumentIngestionError>);
 
-    const failed = await db
+    const failed = await ownerDb
       .select()
       .from(documents)
       .where(eq(documents.filename, upload.name));
@@ -110,7 +117,7 @@ describe("document ingestion", () => {
     expect(failed[0].extractedText).toBeNull();
     expect(failed[0].failureReason).toContain("no readable text");
 
-    await db.delete(documents).where(eq(documents.id, failed[0].id));
+    await ownerDb.delete(documents).where(eq(documents.id, failed[0].id));
   });
 
   it("stores a mixed PDF as READY and records the image-only pages", async () => {
@@ -121,6 +128,7 @@ describe("document ingestion", () => {
     ]);
 
     const result = await ingestDocument(
+        tenant.matterId,
       {
         name: `mixed-${randomUUID()}.pdf`,
         type: PDF_MIME_TYPE,
@@ -130,7 +138,7 @@ describe("document ingestion", () => {
     );
 
     try {
-      const [document] = await db
+      const [document] = await ownerDb
         .select()
         .from(documents)
         .where(eq(documents.id, result.id));
@@ -138,11 +146,12 @@ describe("document ingestion", () => {
       expect(document.status).toBe("READY");
       expect(getUnreadablePages(document.sourceMap)).toEqual([2]);
     } finally {
-      await db.delete(documents).where(eq(documents.id, result.id));
+      await ownerDb.delete(documents).where(eq(documents.id, result.id));
     }
   });
 
   afterAll(async () => {
     await postgresClient.end();
+    await ownerClient.end();
   });
 });

@@ -15,7 +15,8 @@ export interface Actor {
 
 type GuardResult = { actor: Actor; response?: never } | { actor?: never; response: NextResponse };
 
-// Customers stay locked out until per-matter access exists.
+// Customers are read-only and never see unreviewed answers.
+export const ALL_ROLES: readonly FirmRole[] = ["firm_admin", "lawyer", "staff", "customer"];
 const INTERNAL_ROLES: readonly FirmRole[] = ["firm_admin", "lawyer", "staff"];
 
 function deny(status: number, error: string, code?: string): GuardResult {

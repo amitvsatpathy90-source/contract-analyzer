@@ -5,8 +5,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import postgres from "postgres";
 
 const [command, ...args] = process.argv.slice(2);
-const { DATABASE_URL, BETTER_AUTH_URL } = process.env;
-if (!DATABASE_URL || !BETTER_AUTH_URL) throw new Error("DATABASE_URL and BETTER_AUTH_URL are required.");
+const { MIGRATION_DATABASE_URL: DATABASE_URL, BETTER_AUTH_URL } = process.env;
+if (!DATABASE_URL || !BETTER_AUTH_URL) throw new Error("MIGRATION_DATABASE_URL and BETTER_AUTH_URL are required.");
 
 const sql = postgres(DATABASE_URL, { max: 1 });
 
@@ -18,9 +18,7 @@ try {
 
     await sql.begin(async (tx) => {
       await tx`lock table firms in exclusive mode`;
-      let [firm] = await tx`select id, name from firms limit 1`;
-      // One firm only until documents are isolated per firm.
-      if (firm && firm.name !== name) throw new Error(`Only one firm is supported: ${firm.name}`);
+      let [firm] = await tx`select id from firms where name = ${name}`;
       if (!firm) [firm] = await tx`insert into firms (id, name) values (${randomUUID()}, ${name}) returning id`;
       await tx`insert into firm_invites (id, firm_id, email, role, token_hash, expires_at)
         values (${randomUUID()}, ${firm.id}, ${email.toLowerCase()}, 'firm_admin', ${tokenHash}, now() + interval '48 hours')`;

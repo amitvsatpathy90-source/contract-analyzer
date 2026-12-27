@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { requireActor } from "@/server/auth/guard";
+import { ALL_ROLES, requireActor } from "@/server/auth/guard";
+import { audit, runAs, scoped } from "@/server/db/scope";
 
 import { getDocumentWithStorageKey } from "@/server/documents/library";
 import { getObjectStorage } from "@/server/documents/storage";
@@ -14,8 +15,8 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const { response: denied } = await requireActor(request);
-  if (denied) return denied;
+  const { actor, response: denied } = await requireActor(request, ALL_ROLES);
+  if (!actor) return denied;
 
   const parsed = paramsSchema.safeParse(await context.params);
 
@@ -27,7 +28,7 @@ export async function GET(
   }
 
   try {
-    const document = await getDocumentWithStorageKey(parsed.data.id);
+    const document = await runAs(actor, () => getDocumentWithStorageKey(parsed.data.id));
 
     if (!document) {
       return NextResponse.json(
@@ -35,6 +36,8 @@ export async function GET(
         { status: 404 },
       );
     }
+
+    await runAs(actor, () => scoped((tx) => audit(tx, "document.file_read", parsed.data.id)));
 
     const bytes = await getObjectStorage().get(document.storageKey);
 

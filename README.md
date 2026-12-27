@@ -29,9 +29,11 @@ The application UI, citation highlighting, multi-document Q&A, contract comparis
 Sign-up is invite-only and two-factor authentication is mandatory.
 
 1. Set `BETTER_AUTH_SECRET` (`openssl rand -base64 32`) and `BETTER_AUTH_URL` in `.env`.
-2. `pnpm db:migrate`
+2. Set `MIGRATION_DATABASE_URL` (owner) and `DATABASE_URL` (app), then `pnpm db:migrate && pnpm db:roles`.
 3. `pnpm firm:bootstrap "<firm name>" <admin email>`, then open the printed link.
 4. Remove a user with `pnpm firm:revoke <email>`.
 
-Documents are not yet isolated per firm or matter: do not load real client data.
+Row-level security isolates firms and matters. Firm admins create matters (`POST /api/matters`) and
+grant access (`POST /api/matters/{id}/members`). Customers are read-only and cannot use chat.
+Do not load real client data until human review and the India deployment are complete.
 In deployment, the reverse proxy must overwrite `x-forwarded-for`, or rate limits can be bypassed.

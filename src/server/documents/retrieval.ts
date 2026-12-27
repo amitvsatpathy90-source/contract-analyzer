@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 
-import { db } from "@/server/db/client";
+import { scoped } from "@/server/db/scope";
 import { documentChunks, documents } from "@/server/db/schema";
 
 export interface RetrievalOptions {
@@ -131,7 +131,7 @@ export async function retrieveChunks({
     throw new Error("limit must be a positive integer.");
   }
 
-  const rows = await db
+  const rows = await scoped((tx) => tx
     .select({ chunk: documentChunks })
     .from(documentChunks)
     .innerJoin(
@@ -143,7 +143,7 @@ export async function retrieveChunks({
         inArray(documentChunks.documentId, documentIds),
         eq(documents.status, "READY"),
       ),
-    );
+    ));
 
   const queryTokens = tokenize(normalizedQuery);
   const scored = rows

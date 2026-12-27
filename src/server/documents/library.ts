@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, arrayContains, asc, desc, eq, lt } from "drizzle-orm";
 
-import { db } from "@/server/db/client";
+import { asSystem, audit, scoped } from "@/server/db/scope";
 import {
   documents,
   messages,
@@ -40,7 +40,7 @@ export async function failStaleProcessingDocuments(
   now: Date = new Date(),
   maxAgeMs: number = STALE_PROCESSING_MS,
 ): Promise<number> {
-  const stale = await db
+  const stale = await asSystem((tx) => tx
     .update(documents)
     .set({
       status: "FAILED",
@@ -53,7 +53,7 @@ export async function failStaleProcessingDocuments(
         lt(documents.updatedAt, new Date(now.getTime() - maxAgeMs)),
       ),
     )
-    .returning({ id: documents.id });
+    .returning({ id: documents.id }));
 
   if (stale.length > 0) {
     console.error("Marked stale documents as FAILED", {
@@ -67,7 +67,7 @@ export async function failStaleProcessingDocuments(
 export async function listDocuments(): Promise<DocumentListItem[]> {
   await failStaleProcessingDocuments();
 
-  return db
+  return scoped((tx) => tx
     .select({
       id: documents.id,
       filename: documents.filename,
@@ -78,7 +78,7 @@ export async function listDocuments(): Promise<DocumentListItem[]> {
       updatedAt: documents.updatedAt,
     })
     .from(documents)
-    .orderBy(desc(documents.createdAt));
+    .orderBy(desc(documents.createdAt)));
 }
 
 export async function getDocument(
@@ -86,7 +86,7 @@ export async function getDocument(
 ): Promise<DocumentDetail | null> {
   await failStaleProcessingDocuments();
 
-  const [document] = await db
+  const [document] = await scoped((tx) => tx
     .select({
       id: documents.id,
       filename: documents.filename,
@@ -99,7 +99,7 @@ export async function getDocument(
     })
     .from(documents)
     .where(eq(documents.id, documentId))
-    .limit(1);
+    .limit(1));
 
   return document
     ? { ...document, unreadablePages: getUnreadablePages(document.sourceMap) }
@@ -107,7 +107,7 @@ export async function getDocument(
 }
 
 export async function getDocumentWithStorageKey(documentId: string) {
-  const [document] = await db
+  const [document] = await scoped((tx) => tx
     .select({
       id: documents.id,
       filename: documents.filename,
@@ -117,7 +117,7 @@ export async function getDocumentWithStorageKey(documentId: string) {
     })
     .from(documents)
     .where(eq(documents.id, documentId))
-    .limit(1);
+    .limit(1));
 
   return document ?? null;
 }
@@ -136,11 +136,11 @@ export async function processPendingObjectDeletions(
   storage: ObjectStorage = getObjectStorage(),
   limit = 20,
 ): Promise<{ deleted: number; failed: number }> {
-  const pending = await db
+  const pending = await asSystem((tx) => tx
     .select()
     .from(pendingObjectDeletions)
     .orderBy(asc(pendingObjectDeletions.createdAt))
-    .limit(limit);
+    .limit(limit));
 
   let deleted = 0;
   let failed = 0;
@@ -148,9 +148,9 @@ export async function processPendingObjectDeletions(
   for (const item of pending) {
     try {
       await storage.delete(item.storageKey);
-      await db
+      await asSystem((tx) => tx
         .delete(pendingObjectDeletions)
-        .where(eq(pendingObjectDeletions.id, item.id));
+        .where(eq(pendingObjectDeletions.id, item.id)));
       deleted += 1;
     } catch (error) {
       failed += 1;
@@ -158,13 +158,13 @@ export async function processPendingObjectDeletions(
         storageKey: item.storageKey,
         error,
       });
-      await db
+      await asSystem((tx) => tx
         .update(pendingObjectDeletions)
         .set({
           attempts: item.attempts + 1,
           lastError: String(error instanceof Error ? error.message : error).slice(0, 500),
         })
-        .where(eq(pendingObjectDeletions.id, item.id));
+        .where(eq(pendingObjectDeletions.id, item.id)));
     }
   }
 
@@ -187,7 +187,7 @@ export async function deleteDocument(
 
   const pendingId = randomUUID();
 
-  const outcome = await db.transaction(async (tx) => {
+  const outcome = await scoped(async (tx) => {
     const [document] = await tx
       .select({
         status: documents.status,
@@ -214,6 +214,7 @@ export async function deleteDocument(
       id: pendingId,
       storageKey: document.storageKey,
     });
+    await audit(tx, "document.delete", documentId);
 
     return { status: "deleted" as const };
   });
@@ -224,11 +225,11 @@ export async function deleteDocument(
 
   await processPendingObjectDeletions(storage);
 
-  const [stillPending] = await db
+  const [stillPending] = await asSystem((tx) => tx
     .select({ id: pendingObjectDeletions.id })
     .from(pendingObjectDeletions)
     .where(eq(pendingObjectDeletions.id, pendingId))
-    .limit(1);
+    .limit(1));
 
   return {
     status: "deleted",

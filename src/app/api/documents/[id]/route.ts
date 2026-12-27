@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { requireActor } from "@/server/auth/guard";
+import { ALL_ROLES, requireActor } from "@/server/auth/guard";
+import { runAs } from "@/server/db/scope";
 
 import { deleteDocument, getDocument } from "@/server/documents/library";
 
@@ -17,8 +18,8 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const { response: denied } = await requireActor(request);
-  if (denied) return denied;
+  const { actor, response: denied } = await requireActor(request, ALL_ROLES);
+  if (!actor) return denied;
 
   const parsed = parseParams(await context.params);
 
@@ -30,7 +31,7 @@ export async function GET(
   }
 
   try {
-    const document = await getDocument(parsed.data.id);
+    const document = await runAs(actor, () => getDocument(parsed.data.id));
 
     if (!document) {
       return NextResponse.json(
@@ -54,8 +55,8 @@ export async function DELETE(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const { response: denied } = await requireActor(request);
-  if (denied) return denied;
+  const { actor, response: denied } = await requireActor(request);
+  if (!actor) return denied;
 
   const parsed = parseParams(await context.params);
 
@@ -67,7 +68,7 @@ export async function DELETE(
   }
 
   try {
-    const result = await deleteDocument(parsed.data.id);
+    const result = await runAs(actor, () => deleteDocument(parsed.data.id));
 
     if (result.status === "not_found") {
       return NextResponse.json(

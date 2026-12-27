@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { db } from "@/server/db/client";
+import { scoped } from "@/server/db/scope";
 import { documents } from "@/server/db/schema";
 
 export interface EvidenceMatch {
@@ -115,7 +115,7 @@ export async function verifyEvidence(
   documentId: string,
   quote: string,
 ): Promise<EvidenceVerificationResult> {
-  const [document] = await db
+  const [document] = await scoped((tx) => tx
     .select({
       id: documents.id,
       status: documents.status,
@@ -123,7 +123,7 @@ export async function verifyEvidence(
     })
     .from(documents)
     .where(eq(documents.id, documentId))
-    .limit(1);
+    .limit(1));
 
   if (!document || document.status !== "READY" || !document.extractedText) {
     return {

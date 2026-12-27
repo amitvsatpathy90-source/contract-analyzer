@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { db } from "@/server/db/client";
+import { scoped } from "@/server/db/scope";
 import { documents } from "@/server/db/schema";
 
 import {
@@ -77,7 +77,7 @@ export async function resolveCitationTarget(
   quote: string,
   occurrence: number,
 ): Promise<CitationTarget | null> {
-  const [document] = await db
+  const [document] = await scoped((tx) => tx
     .select({
       id: documents.id,
       mimeType: documents.mimeType,
@@ -87,7 +87,7 @@ export async function resolveCitationTarget(
     })
     .from(documents)
     .where(eq(documents.id, documentId))
-    .limit(1);
+    .limit(1));
 
   if (
     !document ||

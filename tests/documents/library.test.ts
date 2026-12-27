@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 
 import { arrayContains, eq } from "drizzle-orm";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, test, vi } from "vitest";
 
-import { db, postgresClient } from "@/server/db/client";
+import { postgresClient } from "@/server/db/client";
+import { runAs } from "@/server/db/scope";
 import {
   documentChunks,
   documents,
@@ -17,6 +18,11 @@ import {
   processPendingObjectDeletions,
 } from "@/server/documents/library";
 import type { ObjectStorage } from "@/server/documents/storage";
+import { createTenant, ownerClient, ownerDb } from "../support/tenant";
+
+const tenant = await createTenant();
+// Every test body runs as a tenant admin.
+const it = (name: string, body: () => void | Promise<void>) => test(name, () => runAs(tenant.actor, body));
 
 class TestObjectStorage implements ObjectStorage {
   readonly keys = new Set<string>();
@@ -45,9 +51,11 @@ describe("document library", () => {
     const newerId = randomUUID();
     const now = new Date();
 
-    await db.insert(documents).values([
+    await ownerDb.insert(documents).values([
       {
         id: olderId,
+        firmId: tenant.firmId,
+        matterId: tenant.matterId,
         filename: "older.pdf",
         mimeType: "application/pdf",
         status: "READY",
@@ -57,6 +65,8 @@ describe("document library", () => {
       },
       {
         id: newerId,
+        firmId: tenant.firmId,
+        matterId: tenant.matterId,
         filename: "newer.pdf",
         mimeType: "application/pdf",
         status: "PROCESSING",
@@ -87,16 +97,18 @@ describe("document library", () => {
       ]);
       expect(result[0]).not.toHaveProperty("extractedText");
     } finally {
-      await db.delete(documents).where(eq(documents.id, newerId));
-      await db.delete(documents).where(eq(documents.id, olderId));
+      await ownerDb.delete(documents).where(eq(documents.id, newerId));
+      await ownerDb.delete(documents).where(eq(documents.id, olderId));
     }
   });
 
   it("loads a document detail by id", async () => {
     const documentId = randomUUID();
 
-    await db.insert(documents).values({
+    await ownerDb.insert(documents).values({
       id: documentId,
+      firmId: tenant.firmId,
+      matterId: tenant.matterId,
       filename: "contract.pdf",
       mimeType: "application/pdf",
       status: "READY",
@@ -117,7 +129,7 @@ describe("document library", () => {
       });
       await expect(getDocument(randomUUID())).resolves.toBeNull();
     } finally {
-      await db.delete(documents).where(eq(documents.id, documentId));
+      await ownerDb.delete(documents).where(eq(documents.id, documentId));
     }
   });
 
@@ -127,15 +139,17 @@ describe("document library", () => {
     const storage = new TestObjectStorage();
     await storage.put(storageKey);
 
-    await db.insert(documents).values({
+    await ownerDb.insert(documents).values({
       id: documentId,
+      firmId: tenant.firmId,
+      matterId: tenant.matterId,
       filename: "contract.pdf",
       mimeType: "application/pdf",
       status: "READY",
       storageKey,
       extractedText: "Contract text.",
     });
-    await db.insert(documentChunks).values({
+    await ownerDb.insert(documentChunks).values({
       id: randomUUID(),
       documentId,
       chunkIndex: 0,
@@ -144,7 +158,7 @@ describe("document library", () => {
       endOffset: 13,
       tokenEstimate: 4,
     });
-    await db.insert(messages).values({
+    await ownerDb.insert(messages).values({
       id: randomUUID(),
       documentIds: [documentId],
       role: "USER",
@@ -158,21 +172,21 @@ describe("document library", () => {
       });
       await expect(getDocument(documentId)).resolves.toBeNull();
       await expect(
-        db
+        ownerDb
           .select()
           .from(documentChunks)
           .where(eq(documentChunks.documentId, documentId)),
       ).resolves.toEqual([]);
       await expect(
-        db
+        ownerDb
           .select()
           .from(messages)
           .where(arrayContains(messages.documentIds, [documentId])),
       ).resolves.toEqual([]);
       expect(storage.keys.has(storageKey)).toBe(false);
     } finally {
-      await db.delete(messages).where(arrayContains(messages.documentIds, [documentId]));
-      await db.delete(documents).where(eq(documents.id, documentId));
+      await ownerDb.delete(messages).where(arrayContains(messages.documentIds, [documentId]));
+      await ownerDb.delete(documents).where(eq(documents.id, documentId));
     }
   });
 
@@ -183,8 +197,10 @@ describe("document library", () => {
     failing.shouldFailDelete = true;
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await db.insert(documents).values({
+    await ownerDb.insert(documents).values({
       id: documentId,
+      firmId: tenant.firmId,
+      matterId: tenant.matterId,
       filename: "contract.pdf",
       mimeType: "application/pdf",
       status: "READY",
@@ -199,7 +215,7 @@ describe("document library", () => {
       });
       await expect(getDocument(documentId)).resolves.toBeNull();
 
-      const [pending] = await db
+      const [pending] = await ownerDb
         .select()
         .from(pendingObjectDeletions)
         .where(eq(pendingObjectDeletions.storageKey, storageKey));
@@ -208,25 +224,27 @@ describe("document library", () => {
       const working = new TestObjectStorage();
       await processPendingObjectDeletions(working, 1000);
       await expect(
-        db
+        ownerDb
           .select()
           .from(pendingObjectDeletions)
           .where(eq(pendingObjectDeletions.storageKey, storageKey)),
       ).resolves.toEqual([]);
     } finally {
       errorSpy.mockRestore();
-      await db
+      await ownerDb
         .delete(pendingObjectDeletions)
         .where(eq(pendingObjectDeletions.storageKey, storageKey));
-      await db.delete(documents).where(eq(documents.id, documentId));
+      await ownerDb.delete(documents).where(eq(documents.id, documentId));
     }
   });
 
   it("reports unknown documents and refuses ones still processing", async () => {
     const processingId = randomUUID();
 
-    await db.insert(documents).values({
+    await ownerDb.insert(documents).values({
       id: processingId,
+      firmId: tenant.firmId,
+      matterId: tenant.matterId,
       filename: "uploading.pdf",
       mimeType: "application/pdf",
       status: "PROCESSING",
@@ -244,7 +262,7 @@ describe("document library", () => {
         status: "PROCESSING",
       });
     } finally {
-      await db.delete(documents).where(eq(documents.id, processingId));
+      await ownerDb.delete(documents).where(eq(documents.id, processingId));
     }
   });
 
@@ -253,8 +271,10 @@ describe("document library", () => {
     const storage = new TestObjectStorage();
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await db.insert(documents).values({
+    await ownerDb.insert(documents).values({
       id: staleId,
+      firmId: tenant.firmId,
+      matterId: tenant.matterId,
       filename: "crashed.pdf",
       mimeType: "application/pdf",
       status: "PROCESSING",
@@ -272,11 +292,12 @@ describe("document library", () => {
       });
     } finally {
       errorSpy.mockRestore();
-      await db.delete(documents).where(eq(documents.id, staleId));
+      await ownerDb.delete(documents).where(eq(documents.id, staleId));
     }
   });
 
   afterAll(async () => {
     await postgresClient.end();
+    await ownerClient.end();
   });
 });

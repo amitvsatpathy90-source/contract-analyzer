@@ -1,14 +1,20 @@
 import { randomUUID } from "node:crypto";
 
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, test } from "vitest";
 
-import { db, postgresClient } from "@/server/db/client";
+import { postgresClient } from "@/server/db/client";
+import { runAs } from "@/server/db/scope";
 import { documents } from "@/server/db/schema";
 import {
   mapEvidenceMatchToPdfPages,
   resolveCitationTarget,
 } from "@/server/documents/citation-location";
+import { createTenant, ownerClient, ownerDb } from "../support/tenant";
+
+const tenant = await createTenant();
+// Every test body runs as a tenant admin.
+const it = (name: string, body: () => void | Promise<void>) => test(name, () => runAs(tenant.actor, body));
 
 describe("citation location", () => {
   it("maps a citation match to one PDF page", () => {
@@ -72,8 +78,10 @@ describe("citation location", () => {
   it("resolves the requested duplicate occurrence after server verification", async () => {
     const documentId = randomUUID();
 
-    await db.insert(documents).values({
+    await ownerDb.insert(documents).values({
       id: documentId,
+      firmId: tenant.firmId,
+      matterId: tenant.matterId,
       filename: "duplicate.pdf",
       mimeType: "application/pdf",
       status: "READY",
@@ -113,11 +121,12 @@ describe("citation location", () => {
         resolveCitationTarget(documentId, "Payment is due.", 2),
       ).resolves.toBeNull();
     } finally {
-      await db.delete(documents).where(eq(documents.id, documentId));
+      await ownerDb.delete(documents).where(eq(documents.id, documentId));
     }
   });
 
   afterAll(async () => {
     await postgresClient.end();
+    await ownerClient.end();
   });
 });

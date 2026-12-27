@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { arrayContains, asc } from "drizzle-orm";
 
-import { db } from "@/server/db/client";
+import { scoped } from "@/server/db/scope";
 import { messages } from "@/server/db/schema";
 import type {
   AnswerDiagnostics,
@@ -23,12 +23,12 @@ export async function saveUserMessage(
   documentId: string,
   content: string,
 ): Promise<void> {
-  await db.insert(messages).values({
+  await scoped((tx) => tx.insert(messages).values({
     id: randomUUID(),
     documentIds: [documentId],
     role: "USER",
     content,
-  });
+  }));
 }
 
 /**
@@ -41,7 +41,7 @@ export async function saveAssistantMessage(input: {
   status: AnswerState;
   diagnostics: AnswerDiagnostics;
 }): Promise<void> {
-  await db.insert(messages).values({
+  await scoped((tx) => tx.insert(messages).values({
     id: randomUUID(),
     documentIds: [input.documentId],
     role: "ASSISTANT",
@@ -49,13 +49,13 @@ export async function saveAssistantMessage(input: {
     citations: input.citations,
     status: input.status,
     diagnostics: input.diagnostics,
-  });
+  }));
 }
 
 export async function getChatHistory(
   documentId: string,
 ): Promise<ChatHistoryMessage[]> {
-  const rows = await db
+  const rows = await scoped((tx) => tx
     .select({
       id: messages.id,
       role: messages.role,
@@ -67,7 +67,7 @@ export async function getChatHistory(
     })
     .from(messages)
     .where(arrayContains(messages.documentIds, [documentId]))
-    .orderBy(asc(messages.createdAt));
+    .orderBy(asc(messages.createdAt)));
 
   return rows.map((row) => ({
     id: row.id,

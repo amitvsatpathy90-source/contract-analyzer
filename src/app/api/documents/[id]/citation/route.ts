@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { requireActor } from "@/server/auth/guard";
+import { ALL_ROLES, requireActor } from "@/server/auth/guard";
+import { runAs } from "@/server/db/scope";
 
 import { resolveCitationTarget } from "@/server/documents/citation-location";
 
@@ -13,8 +14,8 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const { response: denied } = await requireActor(request);
-  if (denied) return denied;
+  const { actor, response: denied } = await requireActor(request, ALL_ROLES);
+  if (!actor) return denied;
 
   const parsedParams = paramsSchema.safeParse(await context.params);
 
@@ -53,11 +54,11 @@ export async function GET(
   }
 
   try {
-    const target = await resolveCitationTarget(
+    const target = await runAs(actor, () => resolveCitationTarget(
       parsedParams.data.id,
       parsedQuote.data,
       parsedOccurrence.data,
-    );
+    ));
 
     if (!target) {
       return NextResponse.json(

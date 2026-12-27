@@ -1,5 +1,8 @@
+import { sql } from "drizzle-orm";
 import {
+  foreignKey,
   index,
+  primaryKey,
   integer,
   jsonb,
   pgEnum,
@@ -9,6 +12,8 @@ import {
   uuid,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+
+import { firmMemberships, firms } from "./auth-schema";
 
 /**
  * Explicit DB-level lifecycle states.
@@ -46,6 +51,37 @@ export const answerStatusEnum = pgEnum("answer_status", [
   "ABORTED",
 ]);
 
+// Filled from the transaction context; NULL (rejected) without one.
+const tenantFirmId = () =>
+  uuid("firm_id").notNull().default(sql`nullif(current_setting('app.firm_id', true), '')::uuid`);
+
+export const matters = pgTable("matters", {
+  id: uuid("id").primaryKey(),
+  firmId: tenantFirmId().references(() => firms.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("matters_firm_id_uq").on(t.firmId, t.id)]);
+
+export const matterMembers = pgTable("matter_members", {
+  matterId: uuid("matter_id").notNull(),
+  firmId: tenantFirmId(),
+  userId: text("user_id").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.matterId, t.userId] }),
+  foreignKey({ name: "matter_members_matter_fk", columns: [t.firmId, t.matterId], foreignColumns: [matters.firmId, matters.id] }).onDelete("cascade"),
+  foreignKey({ name: "matter_members_member_fk", columns: [t.firmId, t.userId], foreignColumns: [firmMemberships.firmId, firmMemberships.userId] }).onDelete("cascade"),
+]);
+
+/** Append-only record of sensitive actions. No foreign keys, so history survives. */
+export const auditLog = pgTable("audit_log", {
+  id: uuid("id").primaryKey(),
+  firmId: tenantFirmId(),
+  userId: text("user_id").notNull(),
+  action: text("action").notNull(),
+  targetId: text("target_id").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("audit_log_firm_created_idx").on(t.firmId, t.createdAt)]);
+
 /**
  * Uploaded contracts.
  *
@@ -56,6 +92,10 @@ export const documents = pgTable(
   "documents",
   {
     id: uuid("id").primaryKey(),
+
+    firmId: tenantFirmId(),
+
+    matterId: uuid("matter_id").notNull(),
 
     filename: text("filename").notNull(),
 
@@ -101,6 +141,11 @@ export const documents = pgTable(
   (table) => [
     index("documents_created_at_idx").on(table.createdAt),
     index("documents_status_idx").on(table.status),
+    index("documents_matter_idx").on(table.matterId),
+    foreignKey({
+      name: "documents_matter_fk", columns: [table.firmId, table.matterId],
+      foreignColumns: [matters.firmId, matters.id],
+    }),
   ],
 );
 
@@ -112,6 +157,8 @@ export const documents = pgTable(
  */
 export const pendingObjectDeletions = pgTable("pending_object_deletions", {
   id: uuid("id").primaryKey(),
+
+  firmId: tenantFirmId(),
 
   storageKey: text("storage_key").notNull(),
 

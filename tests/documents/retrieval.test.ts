@@ -1,19 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, test } from "vitest";
 
-import { db, postgresClient } from "@/server/db/client";
+import { postgresClient } from "@/server/db/client";
+import { runAs } from "@/server/db/scope";
 import { documentChunks, documents } from "@/server/db/schema";
 import { retrieveChunks } from "@/server/documents/retrieval";
+import { createTenant, ownerClient, ownerDb } from "../support/tenant";
+
+const tenant = await createTenant();
+// Every test body runs as a tenant admin.
+const it = (name: string, body: () => void | Promise<void>) => test(name, () => runAs(tenant.actor, body));
 
 describe("document retrieval", () => {
   it("ranks matching chunks and scans only READY documents", async () => {
     const readyId = randomUUID();
     const failedId = randomUUID();
 
-    await db.insert(documents).values([
+    await ownerDb.insert(documents).values([
       {
         id: readyId,
+        firmId: tenant.firmId,
+        matterId: tenant.matterId,
         filename: "ready.pdf",
         mimeType: "application/pdf",
         status: "READY",
@@ -22,6 +30,8 @@ describe("document retrieval", () => {
       },
       {
         id: failedId,
+        firmId: tenant.firmId,
+        matterId: tenant.matterId,
         filename: "failed.pdf",
         mimeType: "application/pdf",
         status: "FAILED",
@@ -35,7 +45,7 @@ describe("document retrieval", () => {
     const provisionText = "The agreement contains a liability provision.";
     const failedText = "The liability cap is AED 1,000,000.";
 
-    await db.insert(documentChunks).values([
+    await ownerDb.insert(documentChunks).values([
       {
         id: randomUUID(),
         documentId: readyId,
@@ -88,8 +98,8 @@ describe("document retrieval", () => {
     expect(result.chunks[0].chunkIndex).toBe(1);
     expect(result.chunks[0].text).toContain("AED 100,000");
 
-    await db.delete(documents).where(eq(documents.id, readyId));
-    await db.delete(documents).where(eq(documents.id, failedId));
+    await ownerDb.delete(documents).where(eq(documents.id, readyId));
+    await ownerDb.delete(documents).where(eq(documents.id, failedId));
   });
 
   it("returns an empty result for a blank query", async () => {
@@ -108,5 +118,6 @@ describe("document retrieval", () => {
 
   afterAll(async () => {
     await postgresClient.end();
+    await ownerClient.end();
   });
 });

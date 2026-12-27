@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 
-import { requireActor } from "@/server/auth/guard";
+import { ALL_ROLES, requireActor } from "@/server/auth/guard";
+import { runAs } from "@/server/db/scope";
 
 import {
   DocumentIngestionError,
@@ -15,15 +17,16 @@ import {
   getMaxUploadBytes,
   UploadTooLargeError,
 } from "@/server/documents/validation";
+import { canSeeMatter } from "@/server/matters";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  const { response: denied } = await requireActor(request);
-  if (denied) return denied;
+  const { actor, response: denied } = await requireActor(request, ALL_ROLES);
+  if (!actor) return denied;
 
   try {
-    return NextResponse.json({ documents: await listDocuments() });
+    return NextResponse.json({ documents: await runAs(actor, listDocuments) });
   } catch (error) {
     console.error("Document library request failed", { error });
 
@@ -38,8 +41,8 @@ export async function GET(request: Request) {
 const MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
 
 export async function POST(request: Request) {
-  const { response: denied } = await requireActor(request);
-  if (denied) return denied;
+  const { actor, response: denied } = await requireActor(request);
+  if (!actor) return denied;
 
   const declaredLength = Number(request.headers.get("content-length"));
   const maxBytes = getMaxUploadBytes();
@@ -74,10 +77,20 @@ export async function POST(request: Request) {
     );
   }
 
+  const matterId = z.uuid().safeParse(formData.get("matterId"));
+
+  if (!matterId.success) {
+    return NextResponse.json({ error: "A valid matterId is required." }, { status: 400 });
+  }
+
+  if (!(await runAs(actor, () => canSeeMatter(matterId.data)))) {
+    return NextResponse.json({ error: "Matter not found." }, { status: 404 });
+  }
+
   await runDocumentHousekeeping();
 
   try {
-    const document = await ingestDocument(value);
+    const document = await runAs(actor, () => ingestDocument(matterId.data, value));
 
     return NextResponse.json({ document }, { status: 201 });
   } catch (error) {

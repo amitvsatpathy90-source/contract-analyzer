@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 
-import { db } from "@/server/db/client";
+import { audit, currentActor, scoped } from "@/server/db/scope";
 import { documentChunks, documents } from "@/server/db/schema";
 
 import { chunkDocument } from "./chunking";
@@ -20,26 +20,31 @@ export class DocumentIngestionError extends Error {
   }
 }
 
-function createStorageKey(documentId: string, filename: string): string {
+function createStorageKey(matterId: string, documentId: string, filename: string): string {
   const extension = filename.slice(filename.lastIndexOf(".")).toLowerCase();
-  return `documents/${documentId}/original${extension}`;
+  return `firms/${currentActor().firmId}/matters/${matterId}/documents/${documentId}/original${extension}`;
 }
 
 export async function ingestDocument(
+  matterId: string,
   file: UploadFile,
   storage: ObjectStorage = getObjectStorage(),
 ) {
   const upload = await validateUpload(file);
 
   const documentId = randomUUID();
-  const storageKey = createStorageKey(documentId, upload.filename);
+  const storageKey = createStorageKey(matterId, documentId, upload.filename);
 
-  await db.insert(documents).values({
-    id: documentId,
-    filename: upload.filename,
-    mimeType: upload.mimeType,
-    status: "PROCESSING",
-    storageKey,
+  await scoped(async (tx) => {
+    await tx.insert(documents).values({
+      id: documentId,
+      matterId,
+      filename: upload.filename,
+      mimeType: upload.mimeType,
+      status: "PROCESSING",
+      storageKey,
+    });
+    await audit(tx, "document.upload", documentId);
   });
 
   try {
@@ -48,7 +53,7 @@ export async function ingestDocument(
     const extraction = await extractDocument(upload.bytes, upload.mimeType);
     const chunks = chunkDocument(extraction.text);
 
-    await db.transaction(async (tx) => {
+    await scoped(async (tx) => {
       await tx
         .update(documents)
         .set({
@@ -88,7 +93,7 @@ export async function ingestDocument(
     };
   } catch (error) {
     try {
-      await db
+      await scoped((tx) => tx
         .update(documents)
         .set({
           status: "FAILED",
@@ -98,7 +103,7 @@ export async function ingestDocument(
               : "The document could not be processed.",
           updatedAt: new Date(),
         })
-        .where(eq(documents.id, documentId));
+        .where(eq(documents.id, documentId)));
     } catch (statusError) {
       console.error("Failed to mark document ingestion as FAILED", {
         documentId,

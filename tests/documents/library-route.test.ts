@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@/server/db/scope", () => ({
+  runAs: (_actor: unknown, work: () => unknown) => work(),
+  scoped: vi.fn(async () => undefined),
+  audit: vi.fn(),
+}));
+vi.mock("@/server/matters", () => ({ canSeeMatter: vi.fn(async () => true) }));
 vi.mock("@/server/auth/guard", () => ({
-  requireActor: vi.fn(async () => ({ actor: { userId: "u", firmId: "f", role: "lawyer" } })),
+  ALL_ROLES: [],
+  requireActor: vi.fn(async () => ({ actor: { userId: "u", firmId: "00000000-0000-4000-8000-000000000001", role: "lawyer" } })),
 }));
 
 vi.mock("@/server/documents/library", () => ({
